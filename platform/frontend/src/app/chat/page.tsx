@@ -3,6 +3,7 @@
 import type { UIMessage } from "@ai-sdk/react";
 import { E2eTestId } from "@shared";
 import { useQueryClient } from "@tanstack/react-query";
+import type { ChatStatus } from "ai";
 import {
   AlertTriangle,
   Bot,
@@ -146,6 +147,7 @@ import {
   resolvePreferredModelForProvider,
   shouldResetInitialChatState,
 } from "./chat-initial-state";
+import { isAwaitingAssistantAfterStreamReload } from "./chat-stream-reload-state";
 import ArchestraPromptInput from "./prompt-input";
 import { resolveSharedConversationForkState } from "./shared-conversation-fork";
 
@@ -908,6 +910,15 @@ export function ChatPageContent({
   );
   const sendMessage = chatSession?.sendMessage;
   const status = chatSession?.status ?? "ready";
+  const awaitingAssistantAfterStreamReload =
+    isAwaitingAssistantAfterStreamReload({
+      conversationId,
+      status,
+      persistedMessages: persistedConversationMessages,
+    });
+  const displayStatus: ChatStatus = awaitingAssistantAfterStreamReload
+    ? "streaming"
+    : status;
   const setMessages = chatSession?.setMessages;
   const stop = chatSession?.stop;
   const error =
@@ -1246,15 +1257,9 @@ export function ChatPageContent({
   // the backend). The assistant response arrives once the backend stream
   // finishes. We poll until the last message is no longer a user message.
   useEffect(() => {
-    if (!conversationId || status === "streaming" || status === "submitted") {
+    if (!conversationId || !awaitingAssistantAfterStreamReload) {
       return;
     }
-
-    const lastMsg = conversation?.messages?.at(-1) as UIMessage | undefined;
-    const isWaitingForAssistant =
-      lastMsg?.role === "user" && messages.length > 0;
-
-    if (!isWaitingForAssistant) return;
 
     const interval = setInterval(() => {
       queryClient.invalidateQueries({
@@ -1263,13 +1268,7 @@ export function ChatPageContent({
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [
-    conversationId,
-    conversation?.messages,
-    messages.length,
-    status,
-    queryClient,
-  ]);
+  }, [conversationId, awaitingAssistantAfterStreamReload, queryClient]);
 
   // Auto-focus textarea when status becomes ready (message sent or stream finished)
   // or when conversation loads (e.g., new chat created, hard refresh)
@@ -1984,7 +1983,7 @@ export function ChatPageContent({
                     conversationId={conversationId}
                     agentId={currentProfileId || initialAgentId || undefined}
                     messages={messages}
-                    status={status}
+                    status={displayStatus}
                     isContextCompacting={isContextCompacting}
                     contextCompactionFeedback={manualCompactionFeedback}
                     optimisticToolCalls={optimisticToolCalls}
@@ -2106,7 +2105,7 @@ export function ChatPageContent({
                     <div className="max-w-4xl mx-auto space-y-3">
                       <ArchestraPromptInput
                         onSubmit={handleSubmit}
-                        status={status}
+                        status={displayStatus}
                         selectedModel={conversation?.modelId ?? ""}
                         onModelChange={handleModelChange}
                         agentId={promptAgentId ?? activeAgentId}
